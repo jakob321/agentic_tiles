@@ -624,6 +624,9 @@ function claudeArgs(
   if (typeof params.model === "string" && params.model) args.push("--model", params.model);
   if (typeof params.effort === "string" && params.effort) args.push("--effort", params.effort);
   args.push(...permissionArgs(params));
+  if (record(params.collaborationMode).mode === "plan") {
+    args.push("--append-system-prompt", "Use AskUserQuestion for open user decisions and wait for the answers before proposing a plan.");
+  }
   const sandbox = record(params.sandboxPolicy);
   if (sandbox.networkAccess === false) args.push("--disallowed-tools", "WebFetch,WebSearch");
   return args;

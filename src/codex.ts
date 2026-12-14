@@ -134,6 +134,15 @@ export async function loadChat(threadId: string, force = false): Promise<void> {
     state.setChat(threadId, thread, force ? undefined : true);
     state.setRunning(threadId, threadIsRunning(thread));
     state.upsertThread(thread);
+    if (!force && provider === "codex") {
+      const latest = thread.turns.at(-1);
+      if (latest && ["completed", "inProgress"].includes(latest.status)) {
+        for (const item of [...latest.items].reverse()) {
+          if (item.type === "userMessage") break;
+          addMessageQuestions(threadId, latest.id, item);
+        }
+      }
+    }
   } catch (error) {
     if (!force) {
       try {
@@ -630,11 +639,56 @@ export async function answerApproval(
   useAppStore.getState().removeApproval(threadId, approval.requestId);
 }
 
+// Codex can attach questions to an asynchronous agent message without issuing
+// a server request. Use an object key so it cannot collide with RPC ids.
+function addMessageQuestions(threadId: string, turnId: string, item: ThreadItem): void {
+  if (item.type !== "agentMessage" || !Array.isArray(item.questions)) return;
+  const questions = item.questions.flatMap((question, index) => {
+    if (typeof question?.title !== "string" || !question.title.trim()) return [];
+    const options = Array.isArray(question.options)
+      ? question.options.filter((label: unknown): label is string => typeof label === "string" && !!label.trim())
+      : [];
+    return [{
+      id: String(index),
+      header: "",
+      question: question.title as string,
+      isOther: options.length > 0,
+      isSecret: false,
+      options: options.map((label: string) => ({ label, description: "" })),
+    }];
+  });
+  if (questions.length) {
+    useAppStore.getState().addUserInputRequest(threadId, {
+      threadId, requestId: { messageId: item.id }, messageTurnId: turnId, questions,
+    });
+  }
+}
+
+export async function replyToPlan(threadId: string, text: string, turnId?: string): Promise<void> {
+  const chat = useAppStore.getState().chats[threadId];
+  if (!chat?.running) return startTurn(threadId, text);
+  const active = [...(chat.thread?.turns ?? [])].reverse().find((turn) => turn.status === "inProgress");
+  const expectedTurnId = turnId ?? active?.id;
+  if (!expectedTurnId) throw new Error("No active turn ID is available yet");
+  await requestForThread(threadId, "turn/steer", {
+    threadId, expectedTurnId, input: [{ type: "text", text }],
+  });
+}
+
 export async function answerUserInput(
   threadId: string,
   request: UserInputRequest,
   answers: Record<string, string | string[]>,
 ): Promise<void> {
+  if (request.messageTurnId) {
+    const text = request.questions.map(({ id, question }) => {
+      const answer = answers[id];
+      return `${question}\n${Array.isArray(answer) ? answer.join(", ") : answer}`;
+    }).join("\n\n");
+    await replyToPlan(threadId, text, request.messageTurnId);
+    useAppStore.getState().removeUserInputRequest(threadId, request.requestId);
+    return;
+  }
   const result = {
     answers: Object.fromEntries(
       Object.entries(answers).map(([questionId, answer]) => [questionId, { answers: Array.isArray(answer) ? answer : [answer] }]),
@@ -703,6 +757,11 @@ export function handleAgentEvent(provider: AgentProvider, message: CodexEnvelope
     store.setRunning(threadId, true);
     const turn = params.turn as { id?: string; status?: string; items?: ThreadItem[] } | undefined;
     if (turn?.id) {
+      for (const request of store.userInputRequests[threadId] ?? []) {
+        if (request.messageTurnId && request.messageTurnId !== turn.id) {
+          store.removeUserInputRequest(threadId, request.requestId);
+        }
+      }
       const chat = useAppStore.getState().chats[threadId];
       if (chat?.thread && !chat.thread.turns.some((item) => item.id === turn.id)) {
         store.setChat(threadId, {
@@ -718,9 +777,12 @@ export function handleAgentEvent(provider: AgentProvider, message: CodexEnvelope
   }
 
   if (method === "turn/completed") {
-    for (const request of store.userInputRequests[threadId] ?? []) store.removeUserInputRequest(threadId, request.requestId);
-    for (const request of store.approvals[threadId] ?? []) store.removeApproval(threadId, request.requestId);
     const turn = params.turn as { id?: string; status?: string; error?: unknown } | undefined;
+    for (const request of store.userInputRequests[threadId] ?? []) {
+      if (request.messageTurnId && turn?.status === "completed" && !turn.error) continue;
+      store.removeUserInputRequest(threadId, request.requestId);
+    }
+    for (const request of store.approvals[threadId] ?? []) store.removeApproval(threadId, request.requestId);
     if (turn?.id && turn.status === "completed" && !turn.error) {
       const key = JSON.stringify([provider, threadId, turn.id]);
       if (!completedNotificationTurns.has(key)) {
@@ -757,7 +819,12 @@ export function handleAgentEvent(provider: AgentProvider, message: CodexEnvelope
 
   if (method === "item/started" || method === "item/completed" || method === "item/updated") {
     const item = params.item as ThreadItem | undefined;
-    if (item?.id) store.upsertLiveItem(threadId, item);
+    if (item?.id) {
+      store.upsertLiveItem(threadId, item);
+      if (provider === "codex" && method === "item/completed" && typeof params.turnId === "string") {
+        addMessageQuestions(threadId, params.turnId, item);
+      }
+    }
     return;
   }
 

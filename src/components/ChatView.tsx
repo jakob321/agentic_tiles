@@ -12,6 +12,7 @@ import {
   loadChat,
   proposedPlan,
   queuedSubmissionText,
+  replyToPlan,
   revisePlan,
   runSlashCommand,
   SLASH_COMMANDS,
@@ -85,7 +86,7 @@ export function ChatView({ threadId }: { threadId: string }) {
   }, [threadId, items.length, commandMessages.length, userInputRequests.length, chat?.loaded, chat?.running, pendingPlan?.id]);
 
   const showThinking = Boolean(
-    chat?.running && approvals.length === 0 && userInputRequests.length === 0,
+    chat?.running && approvals.length === 0 && userInputRequests.every((request) => request.messageTurnId),
   );
 
   if (chat?.loading && !chat.thread) {
@@ -109,9 +110,6 @@ export function ChatView({ threadId }: { threadId: string }) {
         {approvals.map((approval) => (
           <ApprovalCard key={JSON.stringify(approval.requestId)} threadId={threadId} approval={approval} />
         ))}
-        {userInputRequests.map((request) => (
-          <UserInputCard key={JSON.stringify(request.requestId)} request={request} />
-        ))}
         {commandMessages.map((command) => (
           <CommandResult key={command.id} message={command} />
         ))}
@@ -131,6 +129,13 @@ export function ChatView({ threadId }: { threadId: string }) {
         )}
       </div>
 
+      {userInputRequests.length > 0 && (
+        <section className="pending-questions" aria-label="Pending questions">
+          {userInputRequests.map((request) => (
+            <UserInputCard key={JSON.stringify(request.requestId)} request={request} />
+          ))}
+        </section>
+      )}
       <ChatComposer threadId={threadId} />
     </div>
   );
@@ -170,7 +175,7 @@ const ChatComposer = memo(function ChatComposer({ threadId }: { threadId: string
     ? SLASH_COMMANDS.filter((item) => item.name.startsWith(message.toLocaleLowerCase()))
     : [];
 
-  const submit = async () => {
+  const submit = async (replyNow = false) => {
     const text = message.trim();
     if (!text || sending) return;
     setMessage("");
@@ -178,12 +183,15 @@ const ChatComposer = memo(function ChatComposer({ threadId }: { threadId: string
     try {
       if (text.startsWith("/")) {
         await runSlashCommand(threadId, text);
+      } else if (replyNow) {
+        await replyToPlan(threadId, text);
       } else if (running) {
         await enqueueMessage(threadId, text);
       } else {
         await startTurn(threadId, text);
       }
-    } catch {
+    } catch (reason) {
+      if (replyNow) useAppStore.getState().setChatError(threadId, String(reason));
       setMessage(text);
     } finally {
       setSending(false);
@@ -266,6 +274,16 @@ const ChatComposer = memo(function ChatComposer({ threadId }: { threadId: string
         >
           ↑
         </button>
+        {running && planMode && provider !== "claude" && (
+          <button
+            className="reply-now"
+            onClick={() => void submit(true)}
+            disabled={!message.trim() || sending || message.trimStart().startsWith("/")}
+            title="Send an answer to the current plan turn immediately"
+          >
+            Reply now
+          </button>
+        )}
         {running && (
           <button
             className="composer-action stop-action"
@@ -396,10 +414,12 @@ function UserInputCard({ request }: { request: UserInputRequest }) {
         void submit();
       }}
     >
-      <span className="item-label">Your answer is required</span>
+      <span className="item-label">
+        {request.messageTurnId ? "Agent questions" : "Your answer is required"}
+      </span>
       {request.questions.map((question) => (
         <fieldset key={question.id} disabled={busy}>
-          <legend>{question.header}</legend>
+          {question.header && <legend>{question.header}</legend>}
           <p>{question.question}</p>
           {question.multiSelect && <small>Select one or more options.</small>}
           {question.options?.map((option) => (
@@ -450,6 +470,15 @@ function UserInputCard({ request }: { request: UserInputRequest }) {
       <button type="submit" className="primary-button" disabled={!complete || busy}>
         {busy ? "Sending…" : "Send answer"}
       </button>
+      {request.messageTurnId && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => useAppStore.getState().removeUserInputRequest(request.threadId, request.requestId)}
+        >
+          Dismiss
+        </button>
+      )}
     </form>
   );
 }

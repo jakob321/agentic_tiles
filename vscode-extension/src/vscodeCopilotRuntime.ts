@@ -214,6 +214,9 @@ class NativeConversation implements CopilotConversation {
         readOnly
           ? "This turn is read only. Inspect files and produce a plan. Do not change files or run commands."
           : "Complete the requested work and state what you changed and checked.",
+        ...(this.mode === "plan"
+          ? ["Before proposing a plan, resolve open user decisions with at_ask_user. Offer concrete choices when useful and wait for the answer. Do not present questions as a finished plan."]
+          : []),
         await this.instructions(cwd),
       ].join("\n"),
     );

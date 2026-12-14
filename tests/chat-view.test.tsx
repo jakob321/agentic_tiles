@@ -22,6 +22,7 @@ const codex = vi.hoisted(() => ({
       ? latest.items.find((item) => item.type === "plan") ?? null
       : null;
   },
+  replyToPlan: vi.fn(),
   revisePlan: vi.fn().mockResolvedValue(undefined),
   setPlanMode: vi.fn().mockResolvedValue(undefined),
   queuedSubmissionText: (submission: { input: Array<{ text?: string }> }) =>
@@ -217,6 +218,16 @@ describe("chat view", () => {
 
     expect(codex.enqueueMessage).toHaveBeenCalledWith(threadId, "One more thing");
     expect(codex.startTurn).not.toHaveBeenCalledWith(threadId, "One more thing");
+    expect(container.querySelector(".reply-now")).toBeNull();
+
+    act(() => {
+      useAppStore.getState().setThreadSettings(threadId, { collaborationMode: "plan" });
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "Use SQLite");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => container.querySelector<HTMLButtonElement>(".reply-now")!.click());
+    expect(codex.replyToPlan).toHaveBeenCalledWith(threadId, "Use SQLite");
+    expect(codex.enqueueMessage).toHaveBeenCalledTimes(1);
   });
 
   it("renders command executions as compact command rows", () => {
@@ -391,6 +402,7 @@ describe("question controls", () => {
     const container = renderQuestion();
     const form = container.querySelector(".user-input-card")!;
     const button = form.querySelector<HTMLButtonElement>("button")!;
+    expect(form.closest(".pending-questions")).toBeTruthy();
     expect(button.disabled).toBe(true);
     act(() => form.querySelector<HTMLInputElement>('input[value="SQLite"]')!.click());
     expect(button.disabled).toBe(false);

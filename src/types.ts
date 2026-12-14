@@ -79,6 +79,8 @@ export interface UserInputQuestion {
 }
 
 export interface UserInputRequest {
+  /** Message questions take a conversational reply instead of a JSON-RPC response. */
+  messageTurnId?: string;
   requestId: JsonValue;
   threadId: string;
   questions: UserInputQuestion[];
