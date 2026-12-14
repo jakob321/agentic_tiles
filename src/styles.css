@@ -1247,7 +1247,16 @@ select:focus {
   background: rgba(117, 179, 230, 0.055);
 }
 
+.pending-questions {
+  flex: 0 1 auto;
+  max-height: 50%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 6px 10px 0;
+}
+
 .user-input-card fieldset {
+  min-width: 0;
   margin: 8px 0 10px;
   padding: 0;
   border: 0;
@@ -1726,6 +1735,20 @@ select:focus {
   border-color: var(--border-strong);
   color: var(--accent);
   font-size: 10px;
+}
+
+.composer-shell:has(.reply-now) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.composer-shell:has(.reply-now) .composer-actions {
+  position: static;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.composer-shell:has(.reply-now) textarea {
+  padding-right: 12px;
 }
 
 .composer-actions {
